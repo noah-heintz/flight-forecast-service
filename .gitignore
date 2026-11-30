@@ -224,3 +224,9 @@ __marimo__/
 
 # Node.js / Tailwind
 node_modules/
+
+# data
+data/
+
+# Application logs
+logs/*.log
