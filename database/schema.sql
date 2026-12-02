@@ -82,6 +82,106 @@ CREATE TABLE IF NOT EXISTS raw_bts_flights (
 );
 
 
+CREATE TABLE IF NOT EXISTS monthly_delay_metrics (
+    metric_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    reporting_month DATE NOT NULL,
+    region VARCHAR(20) NOT NULL,
+    total_flights BIGINT NOT NULL,
+    delayed_flights BIGINT NOT NULL,
+    delay_rate NUMERIC(8,6) NOT NULL,
+    calculated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT uq_monthly_region
+        UNIQUE (reporting_month, region),
+
+    CONSTRAINT chk_region
+        CHECK (
+            region IN (
+                'National',
+                'Midwest',
+                'South',
+                'West',
+                'Northeast'
+            )
+        ),
+
+    CONSTRAINT chk_flight_counts
+        CHECK (
+            total_flights >= 0
+            AND delayed_flights >= 0
+            AND delayed_flights <= total_flights
+        ),
+
+    CONSTRAINT chk_delay_rate
+        CHECK (delay_rate >= 0 AND delay_rate <= 1)
+);
+
+
+CREATE TABLE IF NOT EXISTS forecast_runs (
+    forecast_run_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    model_name VARCHAR(100) NOT NULL,
+    forecast_horizon INTEGER NOT NULL,
+    training_start_month DATE NOT NULL,
+    training_end_month DATE NOT NULL,
+    generated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    status VARCHAR(20) NOT NULL DEFAULT 'completed',
+
+    CONSTRAINT chk_forecast_horizon
+        CHECK (forecast_horizon > 0),
+
+    CONSTRAINT chk_forecast_dates
+        CHECK (training_end_month >= training_start_month),
+
+    CONSTRAINT chk_forecast_status
+        CHECK (status IN ('running', 'completed', 'failed'))
+);
+
+
+CREATE TABLE IF NOT EXISTS forecast_results (
+    forecast_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    forecast_run_id BIGINT NOT NULL
+        REFERENCES forecast_runs(forecast_run_id)
+        ON DELETE CASCADE,
+
+    region VARCHAR(20) NOT NULL,
+    forecast_month DATE NOT NULL,
+    predicted_delay_rate NUMERIC(8,6) NOT NULL,
+    lower_bound NUMERIC(8,6),
+    upper_bound NUMERIC(8,6),
+
+    CONSTRAINT chk_forecast_region
+        CHECK (
+            region IN (
+                'National',
+                'Midwest',
+                'South',
+                'West',
+                'Northeast'
+            )
+        ),
+
+    CONSTRAINT chk_predicted_rate
+        CHECK (
+            predicted_delay_rate >= 0
+            AND predicted_delay_rate <= 1
+        ),
+
+    CONSTRAINT chk_forecast_bounds
+        CHECK (
+            (lower_bound IS NULL OR lower_bound >= 0)
+            AND (upper_bound IS NULL OR upper_bound <= 1)
+            AND (
+                lower_bound IS NULL
+                OR upper_bound IS NULL
+                OR lower_bound <= upper_bound
+            )
+        ),
+
+    CONSTRAINT uq_forecast_run_region_month
+        UNIQUE (forecast_run_id, region, forecast_month)
+);
+
+
 -- =========================================================
 -- 3. Indexes to support common queries
 -- =========================================================
@@ -94,3 +194,18 @@ CREATE INDEX IF NOT EXISTS idx_raw_flights_date
 
 CREATE INDEX IF NOT EXISTS idx_raw_flights_origin_state
     ON raw_bts_flights(origin_state_abr);
+
+CREATE INDEX IF NOT EXISTS idx_monthly_metrics_month
+    ON monthly_delay_metrics(reporting_month);
+
+CREATE INDEX IF NOT EXISTS idx_monthly_metrics_region
+    ON monthly_delay_metrics(region);
+
+CREATE INDEX IF NOT EXISTS idx_forecast_results_run
+    ON forecast_results(forecast_run_id);
+
+CREATE INDEX IF NOT EXISTS idx_forecast_results_month
+    ON forecast_results(forecast_month);
+
+CREATE INDEX IF NOT EXISTS idx_forecast_results_region
+    ON forecast_results(region);

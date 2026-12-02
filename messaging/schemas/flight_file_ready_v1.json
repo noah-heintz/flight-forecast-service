@@ -1,0 +1,93 @@
+
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Flight File Ready Event",
+  "description": "Event published when a flight data file is ready for processing.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "event_type",
+    "event_id",
+    "source"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "event_type": {
+      "type": "string",
+      "const": "flight_file.ready"
+    },
+    "event_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "filename",
+        "reporting_month"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": ["local", "gcs"]
+        },
+        "filename": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reporting_month": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-01$"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "bucket": {
+          "type": "string",
+          "minLength": 1
+        },
+        "object": {
+          "type": "string",
+          "minLength": 1
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "local"
+              }
+            }
+          },
+          "then": {
+            "required": ["path"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "gcs"
+              }
+            }
+          },
+          "then": {
+            "required": ["bucket", "object", "generation"]
+          }
+        }
+      ]
+    }
+  }
+}

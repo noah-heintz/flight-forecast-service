@@ -62,16 +62,17 @@ def calculate_file_hash(file_path):
 # 3. Register source file
 # ---------------------------------------------------------
 
+
 def register_file(engine, file_path, reporting_month):
     """
-    Register a source file in file_audit.
+    Atomically claim a source file for processing.
 
     Returns:
         (file_id, should_process)
 
-    A previously completed file is skipped.
-    A previously failed or incomplete file is prepared
-    for a clean retry.
+    Completed files are skipped.
+    Files currently being processed are skipped.
+    Failed or stale files can be retried.
     """
 
     file_hash = calculate_file_hash(file_path)
@@ -79,90 +80,115 @@ def register_file(engine, file_path, reporting_month):
 
     with engine.begin() as connection:
 
+        # Attempt to create a new audit record.
+        # The unique file_hash constraint prevents duplicate records.
+        result = connection.execute(
+            text("""
+                INSERT INTO file_audit (
+                    source_filename,
+                    file_hash,
+                    reporting_month,
+                    file_size_bytes,
+                    status,
+                    records_received,
+                    records_loaded,
+                    processing_started_at
+                )
+                VALUES (
+                    :filename,
+                    :file_hash,
+                    :reporting_month,
+                    :file_size,
+                    'processing',
+                    0,
+                    0,
+                    CURRENT_TIMESTAMP
+                )
+                ON CONFLICT (file_hash) DO NOTHING
+                RETURNING file_id
+            """),
+            {
+                "filename": Path(file_path).name,
+                "file_hash": file_hash,
+                "reporting_month": reporting_month,
+                "file_size": file_size
+            }
+        )
+
+        file_id = result.scalar_one_or_none()
+
+        # A returned ID means this worker successfully registered the file.
+        if file_id is not None:
+            print(f"Registered source file: {Path(file_path).name}")
+            return file_id, True
+
+        # The file already exists. Lock its audit record before
+        # deciding whether it can be claimed.
         existing_file = connection.execute(
             text("""
-                SELECT file_id, status
+                SELECT
+                    file_id,
+                    status,
+                    (
+                        processing_started_at >
+                        CURRENT_TIMESTAMP - INTERVAL '30 minutes'
+                    ) AS lease_active
                 FROM file_audit
                 WHERE file_hash = :file_hash
+                FOR UPDATE
             """),
             {"file_hash": file_hash}
         ).fetchone()
 
-        if existing_file:
+        file_id = existing_file.file_id
 
-            file_id = existing_file.file_id
-
-            if existing_file.status == "completed":
-                print(
-                    f"File already processed. "
-                    f"Skipping: {Path(file_path).name}"
-                )
-                return file_id, False
-
-            # Remove previously committed chunks before retrying.
-            connection.execute(
-                text("""
-                    DELETE FROM raw_bts_flights
-                    WHERE file_id = :file_id
-                """),
-                {"file_id": file_id}
+        # Never process a completed file again.
+        if existing_file.status == "completed":
+            print(
+                f"File already completed. "
+                f"Skipping: {Path(file_path).name}"
             )
+            return file_id, False
 
-            connection.execute(
-                text("""
-                    UPDATE file_audit
-                    SET status = 'processing',
-                        records_received = 0,
-                        records_loaded = 0,
-                        processing_started_at = CURRENT_TIMESTAMP,
-                        processing_completed_at = NULL,
-                        error_message = NULL
-                    WHERE file_id = :file_id
-                """),
-                {"file_id": file_id}
+        # Another worker has recently claimed this file.
+        if (
+            existing_file.status == "processing"
+            and existing_file.lease_active
+        ):
+            print(
+                f"File currently being processed. "
+                f"Skipping duplicate job: {Path(file_path).name}"
             )
+            return file_id, False
 
-            print(f"Retrying previously registered file: {Path(file_path).name}")
+        # Failed, pending, or stale processing records can be retried.
+        # Remove previously committed chunks before restarting.
+        connection.execute(
+            text("""
+                DELETE FROM raw_bts_flights
+                WHERE file_id = :file_id
+            """),
+            {"file_id": file_id}
+        )
 
-        else:
+        connection.execute(
+            text("""
+                UPDATE file_audit
+                SET status = 'processing',
+                    records_received = 0,
+                    records_loaded = 0,
+                    processing_started_at = CURRENT_TIMESTAMP,
+                    processing_completed_at = NULL,
+                    error_message = NULL
+                WHERE file_id = :file_id
+            """),
+            {"file_id": file_id}
+        )
 
-            result = connection.execute(
-                text("""
-                    INSERT INTO file_audit (
-                        source_filename,
-                        file_hash,
-                        reporting_month,
-                        file_size_bytes,
-                        status,
-                        records_received,
-                        records_loaded,
-                        processing_started_at
-                    )
-                    VALUES (
-                        :filename,
-                        :file_hash,
-                        :reporting_month,
-                        :file_size,
-                        'processing',
-                        0,
-                        0,
-                        CURRENT_TIMESTAMP
-                    )
-                    RETURNING file_id
-                """),
-                {
-                    "filename": Path(file_path).name,
-                    "file_hash": file_hash,
-                    "reporting_month": reporting_month,
-                    "file_size": file_size
-                }
-            )
-
-            file_id = result.scalar_one()
-
-            print(f"Registered source file: {Path(file_path).name}")
+        print(f"Retrying previously registered file: {Path(file_path).name}")
 
     return file_id, True
+
 
 
 # ---------------------------------------------------------

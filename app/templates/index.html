@@ -72,7 +72,11 @@
                     </p>
 
                     <h3 class="text-3xl font-bold mt-2">
-                        --
+                        {% if metrics %}
+                            {{ "{:,}".format(metrics.total_flights) }}
+                        {% else %}
+                            --
+                        {% endif %}
                     </h3>
                 </div>
 
@@ -83,46 +87,112 @@
                     </p>
 
                     <h3 class="text-3xl font-bold mt-2">
-                        --
+                        {% if metrics %}
+                            {{ "{:,}".format(metrics.delayed_flights) }}
+                        {% else %}
+                            --
+                        {% endif %}
                     </h3>
                 </div>
 
 
                 <div class="bg-white rounded-xl shadow-sm p-6">
                     <p class="text-slate-500 text-sm">
-                        Average Delay
+                        Arrival Delay Rate
                     </p>
 
                     <h3 class="text-3xl font-bold mt-2">
-                        --
+                        {% if metrics %}
+                            {{ "%.2f"|format(metrics.delay_rate * 100) }}%
+                        {% else %}
+                            --
+                        {% endif %}
                     </h3>
                 </div>
 
             </section>
 
+            {% if metrics %}
+                <p class="text-sm text-slate-500 mb-8">
+                    Showing national performance for
+                    {{ metrics.reporting_month.strftime("%B %Y") }}.
+                </p>
+            {% endif %}
+
 
             <!-- Forecast Section -->
-            <section id="forecast"
-                     class="bg-white rounded-xl shadow-sm p-6 mb-8">
+            
+<section id="forecast" class="bg-white rounded-xl shadow-sm p-6">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-6">
+        <div>
+            <h2 class="text-xl font-semibold text-gray-800">
+                National Arrival Delay Forecast
+            </h2>
+            <p class="text-sm text-gray-500 mt-1">
+                Historical observations and three-month ARIMA forecast
+            </p>
+        </div>
 
-                <h3 class="text-xl font-semibold mb-2">
-                    Flight Delay Forecast
-                </h3>
+        <span class="mt-2 sm:mt-0 text-xs font-medium bg-amber-100 text-amber-800 px-3 py-1 rounded-full">
+            Preliminary model
+        </span>
+    </div>
 
-                <p class="text-slate-500 text-sm">
-                    Historical performance and predicted delays
-                </p>
+    <div class="w-full h-80">
+        <canvas id="forecastChart"></canvas>
+    </div>
 
-                <div class="h-72 flex items-center justify-center
-                            bg-slate-50 rounded-lg mt-6">
+    <div class="mt-8">
+        <h3 class="text-lg font-medium text-gray-800 mb-3">
+            Forecast Details
+        </h3>
 
-                    <p class="text-slate-400">
-                        Forecast visualization coming soon
-                    </p>
+        {% if forecasts %}
+        <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+                <thead class="text-gray-500 border-b">
+                    <tr>
+                        <th class="py-3">Month</th>
+                        <th class="py-3">Predicted Delay Rate</th>
+                        <th class="py-3">Lower Bound</th>
+                        <th class="py-3">Upper Bound</th>
+                    </tr>
+                </thead>
 
-                </div>
+                <tbody class="divide-y divide-gray-100">
+                    {% for forecast in forecasts %}
+                    <tr>
+                        <td class="py-3 font-medium text-gray-800">
+                            {{ forecast.month }}
+                        </td>
+                        <td class="py-3 text-gray-700">
+                            {{ "%.2f"|format(forecast.predicted) }}%
+                        </td>
+                        <td class="py-3 text-gray-700">
+                            {{ "%.2f"|format(forecast.lower) }}%
+                        </td>
+                        <td class="py-3 text-gray-700">
+                            {{ "%.2f"|format(forecast.upper) }}%
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="text-sm text-gray-500">
+            No completed forecast is currently available.
+        </p>
+        {% endif %}
+    </div>
 
-            </section>
+    <p class="text-xs text-gray-400 mt-5">
+        Forecasts are experimental and based on limited historical data.
+        Confidence intervals reflect model uncertainty and should not
+        be interpreted as validated prediction ranges.
+    </p>
+</section>
+
 
 
             <!-- Pipeline Status -->
@@ -135,17 +205,37 @@
 
                 <div class="flex justify-between border-b py-4">
                     <span>Files Received</span>
-                    <span class="text-slate-500">--</span>
+                    <span class="font-semibold">
+                        {{ pipeline.ingestion.summary.total_files }}
+                    </span>
                 </div>
 
                 <div class="flex justify-between border-b py-4">
                     <span>Files Processing</span>
-                    <span class="text-slate-500">--</span>
+                    <span class="font-semibold">
+                        {{ pipeline.ingestion.summary.processing_files }}
+                    </span>
+                </div>
+
+                <div class="flex justify-between border-b py-4">
+                    <span>Files Loaded</span>
+                    <span class="font-semibold text-green-600">
+                        {{ pipeline.ingestion.summary.completed_files }}
+                    </span>
+                </div>
+
+                <div class="flex justify-between border-b py-4">
+                    <span>Files Failed</span>
+                    <span class="font-semibold text-red-600">
+                        {{ pipeline.ingestion.summary.failed_files }}
+                    </span>
                 </div>
 
                 <div class="flex justify-between py-4">
-                    <span>Files Loaded</span>
-                    <span class="text-slate-500">--</span>
+                    <span>Historical Months Available</span>
+                    <span class="font-semibold">
+                        {{ pipeline.analytics.months_available }}
+                    </span>
                 </div>
 
             </section>
@@ -156,3 +246,89 @@
 
 </body>
 </html>
+
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<script>
+    const labels = {{ chart_labels | tojson }};
+    const historicalData = {{ historical_chart | tojson }};
+    const forecastData = {{ forecast_chart | tojson }};
+
+    const ctx = document.getElementById("forecastChart");
+
+    new Chart(ctx, {
+        type: "line",
+
+        data: {
+            labels: labels,
+
+            datasets: [
+                {
+                    label: "Historical Delay Rate",
+                    data: historicalData,
+                    borderColor: "#2563eb",
+                    backgroundColor: "#2563eb",
+                    borderWidth: 3,
+                    pointRadius: 4,
+                    tension: 0.2
+                },
+                {
+                    label: "ARIMA Forecast",
+                    data: forecastData,
+                    borderColor: "#ea580c",
+                    backgroundColor: "#ea580c",
+                    borderWidth: 3,
+                    borderDash: [6, 5],
+                    pointRadius: 4,
+                    tension: 0.2
+                }
+            ]
+        },
+
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+
+            plugins: {
+                legend: {
+                    position: "bottom"
+                },
+
+                tooltip: {
+                    callbacks: {
+                        label: function(context) {
+                            return context.dataset.label + ": "
+                                + context.parsed.y.toFixed(2) + "%";
+                        }
+                    }
+                }
+            },
+
+            scales: {
+                y: {
+                    beginAtZero: true,
+
+                    title: {
+                        display: true,
+                        text: "Arrival Delay Rate (%)"
+                    },
+
+                    ticks: {
+                        callback: function(value) {
+                            return value + "%";
+                        }
+                    }
+                },
+
+                x: {
+                    title: {
+                        display: true,
+                        text: "Reporting Month"
+                    }
+                }
+            }
+        }
+    });
+</script>
+</body>

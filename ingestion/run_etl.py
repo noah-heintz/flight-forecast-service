@@ -1,8 +1,9 @@
 
 from pathlib import Path
 import shutil
-import traceback
+from datetime import datetime
 import logging
+from sqlalchemy import text
 
 from ingestion.extract import (
     discover_files,
@@ -49,21 +50,19 @@ logger = logging.getLogger(__name__)
 # 2. Process one source file
 # ---------------------------------------------------------
 
-def process_file(engine, file_path):
 
-    print("\n" + "=" * 60)
-    logger.info("Starting ETL")
-    print("=" * 60)
+def process_file(engine, file_path):
+    """Process one CSV file. Return True on success, False on failure."""
+
+    file_path = Path(file_path)
+    logger.info("Starting ETL for %s", file_path.name)
 
     file_id = None
 
     try:
-
         # Determine reporting month from filename.
-        # Expected filename format: SEP2026.csv
         reporting_month = (
-            __import__("datetime")
-            .datetime.strptime(file_path.stem, "%b%Y")
+            datetime.strptime(file_path.stem, "%b%Y")
             .date()
             .replace(day=1)
         )
@@ -76,7 +75,29 @@ def process_file(engine, file_path):
         )
 
         if not should_process:
-            return
+            logger.info(
+                "File already completed or currently being processed. Skipping: %s",
+                file_path.name
+            )
+
+            # Only archive files that are confirmed completed.
+            # Do not move a file that another worker may currently be processing.
+            if file_id is not None:
+                with engine.connect() as connection:
+                    status = connection.execute(
+                        text("""
+                            SELECT status
+                            FROM file_audit
+                            WHERE file_id = :file_id
+                        """),
+                        {"file_id": file_id}
+                    ).scalar_one()
+
+                if status == "completed":
+                    shutil.move(str(file_path), str(ARCHIVE_DIR / file_path.name))
+                    logger.info("Archived previously completed file: %s", file_path.name)
+
+            return True
 
         total_received = 0
         total_loaded = 0
@@ -86,15 +107,11 @@ def process_file(engine, file_path):
             read_csv_in_chunks(file_path),
             start=1
         ):
-
-            # Validate source structure on the first chunk.
             if chunk_number == 1:
                 validate_columns(chunk)
 
-            # Transform the chunk.
             transformed = transform_chunk(chunk)
 
-            # Load the transformed chunk.
             records_loaded = load_chunk(
                 engine,
                 transformed,
@@ -105,10 +122,10 @@ def process_file(engine, file_path):
             total_loaded += records_loaded
 
             logger.info(
-            "Chunk %s: %s received, %s loaded",
-            chunk_number,
-            f"{len(chunk):,}",
-            f"{records_loaded:,}"
+                "Chunk %s: %s received, %s loaded",
+                chunk_number,
+                f"{len(chunk):,}",
+                f"{records_loaded:,}"
             )
 
         # Verify processing totals.
@@ -120,15 +137,10 @@ def process_file(engine, file_path):
             )
 
         # Mark file as successfully processed.
-        update_file_status(
-            engine,
-            file_id,
-            "completed"
-        )
+        update_file_status(engine, file_id, "completed")
 
         # Move successfully processed file to archive.
         ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
-
         archive_path = ARCHIVE_DIR / file_path.name
 
         if archive_path.exists():
@@ -136,21 +148,20 @@ def process_file(engine, file_path):
                 f"Archive file already exists: {archive_path}"
             )
 
-        shutil.move(
-            str(file_path),
-            str(archive_path)
+        shutil.move(str(file_path), str(archive_path))
+
+        logger.info(
+            "ETL completed: %s | received=%s | loaded=%s",
+            file_path.name,
+            f"{total_received:,}",
+            f"{total_loaded:,}"
         )
 
-        logger.info("ETL completed successfully.")
-        print(f"Records received: {total_received:,}")
-        print(f"Records loaded: {total_loaded:,}")
-        print(f"Archived at: {archive_path}")
+        return True
 
     except Exception as error:
+        logger.exception("ETL processing failed for %s", file_path.name)
 
-        logger.exception("ETL processing failed")
-
-        # If the file was registered, record the failure.
         if file_id is not None:
             try:
                 update_file_status(
@@ -159,10 +170,11 @@ def process_file(engine, file_path):
                     "failed",
                     error_message=str(error)
                 )
-            except Exception as audit_error:
-                print(f"Could not update audit record: {audit_error}")
+            except Exception:
+                logger.exception("Could not update audit record")
 
-        traceback.print_exc()
+        return False
+
 
 
 # ---------------------------------------------------------
