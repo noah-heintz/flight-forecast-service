@@ -4,6 +4,7 @@ import shutil
 from datetime import datetime
 import logging
 from sqlalchemy import text
+import filecmp
 
 from ingestion.extract import (
     discover_files,
@@ -51,7 +52,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------
 
 
-def process_file(engine, file_path):
+def process_file(engine, file_path, archive_local=True):
     """Process one CSV file. Return True on success, False on failure."""
 
     file_path = Path(file_path)
@@ -93,9 +94,9 @@ def process_file(engine, file_path):
                         {"file_id": file_id}
                     ).scalar_one()
 
-                if status == "completed":
-                    shutil.move(str(file_path), str(ARCHIVE_DIR / file_path.name))
-                    logger.info("Archived previously completed file: %s", file_path.name)
+            if status == "completed" and archive_local:
+                shutil.move(str(file_path), str(ARCHIVE_DIR / file_path.name))
+                logger.info("Archived previously completed file: %s", file_path.name)
 
             return True
 
@@ -139,16 +140,25 @@ def process_file(engine, file_path):
         # Mark file as successfully processed.
         update_file_status(engine, file_id, "completed")
 
-        # Move successfully processed file to archive.
-        ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
-        archive_path = ARCHIVE_DIR / file_path.name
+        # Move successfully processed file to local archive, if requested.
+        if archive_local:
+            ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
+            archive_path = ARCHIVE_DIR / file_path.name
 
-        if archive_path.exists():
-            raise FileExistsError(
-                f"Archive file already exists: {archive_path}"
-            )
-
-        shutil.move(str(file_path), str(archive_path))
+            if archive_path.exists():
+                if filecmp.cmp(file_path, archive_path, shallow=False):
+                    # Identical archived copy already exists.
+                    file_path.unlink()
+                    logger.info(
+                        "Removed duplicate incoming file; archive already contains %s",
+                        file_path.name
+                    )
+                else:
+                    raise FileExistsError(
+                        f"Archive file exists with different contents: {archive_path}"
+                    )
+            else:
+                shutil.move(str(file_path), str(archive_path))
 
         logger.info(
             "ETL completed: %s | received=%s | loaded=%s",

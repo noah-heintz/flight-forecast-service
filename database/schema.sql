@@ -181,6 +181,33 @@ CREATE TABLE IF NOT EXISTS forecast_results (
         UNIQUE (forecast_run_id, region, forecast_month)
 );
 
+CREATE TABLE IF NOT EXISTS pipeline_jobs (
+    event_id UUID PRIMARY KEY,
+    bucket_name VARCHAR(255) NOT NULL,
+    object_name TEXT NOT NULL,
+    object_generation VARCHAR(100) NOT NULL,
+    source_filename VARCHAR(255) NOT NULL,
+
+    status VARCHAR(20) NOT NULL DEFAULT 'discovered'
+        CHECK (
+            status IN (
+                'discovered',
+                'queued',
+                'processing',
+                'completed',
+                'failed'
+            )
+        ),
+
+    discovered_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    queued_at TIMESTAMPTZ,
+    processing_started_at TIMESTAMPTZ,
+    completed_at TIMESTAMPTZ,
+    error_message TEXT,
+
+    CONSTRAINT uq_pipeline_gcs_object
+        UNIQUE (bucket_name, object_name, object_generation)
+);
 
 -- =========================================================
 -- 3. Indexes to support common queries
@@ -209,3 +236,6 @@ CREATE INDEX IF NOT EXISTS idx_forecast_results_month
 
 CREATE INDEX IF NOT EXISTS idx_forecast_results_region
     ON forecast_results(region);
+
+CREATE INDEX IF NOT EXISTS idx_pipeline_jobs_status
+ON pipeline_jobs (status);
