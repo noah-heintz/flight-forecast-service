@@ -12,6 +12,59 @@ An automated flight-delay data pipeline using BTS flight data, Google Cloud Stor
 6. **Forecasting:** Generates three-month ARIMA forecasts.
 7. **Dashboard:** Displays pipeline status, historical metrics, and forecasts.
 
+flight-forecast-service/
+│
+├── app/
+│   ├── app.py                  # Flask dashboard application
+│   ├── templates/
+│   │   └── index.html          # Dashboard HTML
+│   └── static/
+│       ├── css/                # Compiled Tailwind CSS
+│       ├── js/                 # Dashboard JavaScript
+│       └── src/                # Tailwind source CSS
+│
+├── analytics/
+│   └── aggregate.py            # Monthly delay metric calculations
+│
+├── config/                     # Application configuration
+│
+├── database/
+│   └── schema.sql              # PostgreSQL table definitions
+│
+├── forecasting/
+│   └── model.py                # ARIMA forecasting
+│
+├── ingestion/
+│   ├── extract.py              # CSV extraction
+│   ├── transform.py            # Data validation and transformation
+│   ├── load.py                 # PostgreSQL loading and deduplication
+│   └── run_etl.py              # ETL execution
+│
+├── messaging/
+│   ├── producer.py             # GCS polling and RabbitMQ publishing
+│   ├── consumer.py             # RabbitMQ message processing
+│   ├── schema.py               # Message validation
+│   └── schemas/                # Versioned message schemas
+│
+├── monitoring/
+│   └── status.py               # Pipeline status monitoring
+│
+├── orchestration/
+│   └── run_pipeline.py         # Starts and coordinates services
+│
+├── data/
+│   ├── incoming/               # Local incoming files
+│   └── archive/                # Local archived files
+│
+├── logs/                       # Application logs
+├── tests/                      # Tests
+│
+├── .env                        # Environment variables (not committed)
+├── .gitignore
+├── docker-compose.yml
+├── requirements.txt
+└── README.md
+
 ## Requirements
 
 - Python 3.9+
