@@ -2,6 +2,8 @@
 
 An automated flight-delay data pipeline using BTS flight data, Google Cloud Storage (GCS), RabbitMQ, PostgreSQL, and ARIMA forecasting. The service ingests monthly flight data, calculates historical delay metrics, generates forecasts, and displays results in a Flask dashboard.
 
+Team: Noah Heintz
+
 ## Architecture
 
 1. **GCS:** Stores incoming monthly BTS CSV files.
